@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Page Not Found – Fixzit</title>
+  <meta name="theme-color" content="#070b13">
+  <link rel="icon" type="image/svg+xml" href="assets/images/favicon.svg">
+  <link rel="stylesheet" href="styles/main.css">
+  <style>
+    .not-found-wrap {
+      min-height: 100svh;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
+      text-align: center;
+      padding: var(--space-md);
+    }
+    .not-found-wrap h1 {
+      font-size: clamp(3rem, 8vw, 6rem);
+      color: var(--color-accent);
+      margin-bottom: var(--space-xs);
+    }
+    .not-found-wrap p {
+      color: var(--color-mute);
+      margin-bottom: var(--space-lg);
+      max-width: 440px;
+    }
+  </style>
+</head>
+<body>
+  <div class="not-found-wrap">
+    <h1>404</h1>
+    <h2>Venture Path Not Found</h2>
+    <p>The page you are looking for doesn't exist or has moved. Let's get you back to the main venture hub.</p>
+    <a href="./" class="btn btn-primary">Return to Homepage</a>
+  </div>
+</body>
+</html>
