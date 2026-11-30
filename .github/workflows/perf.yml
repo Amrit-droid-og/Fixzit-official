@@ -1,0 +1,165 @@
+name: Performance, Accessibility & Matrix Quality Gate
+
+on:
+  push:
+    branches: [ main, feat/* ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  performance-and-a11y:
+    name: CWV Budget, axe-core & Cross-Browser Matrix
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20.x
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: 'npm'
+
+      - name: Install Dependencies
+        run: |
+          npm ci || npm install --no-audit --prefer-offline playwright @axe-core/playwright @lhci/cli
+
+      - name: Install Playwright Browsers & System Dependencies
+        run: |
+          npx playwright install --with-deps chromium firefox webkit
+
+      - name: Start Static HTTP Server
+        run: |
+          npx serve -l 8110 . &
+          sleep 3
+          curl -I http://localhost:8110/
+
+      - name: Validate Single Source of Truth (perf-budget.json)
+        run: |
+          python3 -c "
+          import json, os, sys
+          with open('perf-budget.json') as f:
+              budget = json.load(f)
+          html_size = os.path.getsize('index.html')
+          print(f'HTML Size: {html_size} bytes (Budget: {budget[\"html\"]} bytes)')
+          if html_size > budget['html']:
+              print(f'ERROR: index.html ({html_size}B) exceeds budget ({budget[\"html\"]}B)', file=sys.stderr)
+              sys.exit(1)
+          print('Single budget source validation passed.')
+          "
+
+      - name: Run axe-core Accessibility Audit (WCAG 2.0, 2.1, 2.2 AA)
+        run: |
+          node -e "
+          const { chromium } = require('playwright');
+          const AxeBuilder = require('@axe-core/playwright').default;
+          (async () => {
+            const browser = await chromium.launch({ headless: true });
+            const page = await browser.newPage();
+            await page.goto('http://localhost:8110/', { waitUntil: 'networkidle' });
+            const results = await new AxeBuilder({ page })
+              .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice'])
+              .analyze();
+            await browser.close();
+            if (results.violations.length > 0) {
+              console.error('axe-core detected violations:', JSON.stringify(results.violations, null, 2));
+              process.exit(1);
+            }
+            console.log('axe-core: 0 violations found. WCAG AA audit PASSED.');
+          })();
+          "
+
+      - name: Run Playwright Multi-Browser Matrix (Chromium, Firefox, WebKit)
+        run: |
+          node -e "
+          const { chromium, firefox, webkit } = require('playwright');
+          const viewports = [
+            { width: 320, height: 568 },
+            { width: 375, height: 667 },
+            { width: 390, height: 844 },
+            { width: 768, height: 1024 },
+            { width: 1024, height: 768 },
+            { width: 1440, height: 900 },
+            { width: 1920, height: 1080 }
+          ];
+          async function verify(engine, name) {
+            const browser = await engine.launch({ headless: true });
+            const page = await browser.newPage();
+            for (const vp of viewports) {
+              // Portrait
+              await page.setViewportSize({ width: vp.width, height: vp.height });
+              await page.goto('http://localhost:8110/', { waitUntil: 'networkidle' });
+              let over = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
+              if (over) throw new Error(\`\${name} overflow at \${vp.width}x\${vp.height} portrait\`);
+              // Landscape
+              await page.setViewportSize({ width: vp.height, height: vp.width });
+              over = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
+              if (over) throw new Error(\`\${name} overflow at \${vp.height}x\${vp.width} landscape\`);
+            }
+            // Mobile Drawer test at 390x844
+            await page.setViewportSize({ width: 390, height: 844 });
+            await page.goto('http://localhost:8110/');
+            await page.click('.nav-toggle');
+            const drawerOpen = await page.evaluate(() => document.querySelector('.mobile-drawer.active') && document.querySelector('#main[inert]'));
+            if (!drawerOpen) throw new Error(\`\${name} mobile drawer failed to open with inert background\`);
+            await page.keyboard.press('Escape');
+            const drawerClosed = await page.evaluate(() => !document.querySelector('.mobile-drawer.active') && !document.querySelector('#main[inert]'));
+            if (!drawerClosed) throw new Error(\`\${name} mobile drawer failed to close cleanly on Escape\`);
+            await browser.close();
+            console.log(\`\${name}: Multi-viewport matrix & drawer assertions PASSED.\`);
+          }
+          (async () => {
+            await verify(chromium, 'Chromium');
+            await verify(firefox, 'Firefox');
+            await verify(webkit, 'WebKit');
+          })();
+          "
+
+      - name: Run Lighthouse CI & Enforce CWV Budget
+        run: |
+          python3 -c "
+          import json, subprocess, sys
+          with open('perf-budget.json') as f:
+              budget = json.load(f)
+
+          print('Running Lighthouse Mobile Audit against perf-budget.json...')
+          cmd = [
+              'npx', 'lighthouse', 'http://localhost:8110/',
+              '--chrome-flags=\"--headless --no-sandbox --disable-gpu\"',
+              '--output=json', '--output-path=/tmp/ci-lh.json'
+          ]
+          res = subprocess.run(' '.join(cmd), shell=True, capture_output=True, text=True)
+          with open('/tmp/ci-lh.json') as f:
+              data = json.load(f)
+          
+          audits = data['audits']
+          lcp = audits['largest-contentful-paint']['numericValue']
+          cls = audits['cumulative-layout-shift']['numericValue']
+          tbt = audits['total-blocking-time']['numericValue']
+          perf_score = data['categories']['performance']['score'] * 100
+          a11y_score = data['categories']['accessibility']['score'] * 100
+
+          print(f'Measured Mobile Metrics: LCP={lcp:.1f}ms, CLS={cls:.4f}, TBT={tbt:.1f}ms, Perf={perf_score}, A11y={a11y_score}')
+
+          failures = []
+          if lcp > budget['lcp']:
+              failures.append(f'LCP {lcp:.1f}ms exceeds budget {budget[\"lcp\"]}ms')
+          if cls > budget['cls']:
+              failures.append(f'CLS {cls:.4f} exceeds budget {budget[\"cls\"]}')
+          if 'tbt' in budget and budget['tbt'] and tbt > budget['tbt']:
+              failures.append(f'TBT {tbt:.1f}ms exceeds budget {budget[\"tbt\"]}ms')
+          if perf_score < 90:
+              failures.append(f'Performance score {perf_score} is under minimum 90')
+          if a11y_score < 100:
+              failures.append(f'Accessibility score {a11y_score} is under required 100')
+
+          if failures:
+              print('BUDGET ASSERTION FAILURE - BLOCKING MERGE:', file=sys.stderr)
+              for err in failures:
+                  print(f'  - {err}', file=sys.stderr)
+              sys.exit(1)
+
+          print('All Core Web Vitals and Quality Budgets PASSED.')
+          "
