@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://krish1k28.github.io/Fixzit-official/sitemap.xml

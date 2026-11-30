@@ -1,0 +1,22 @@
+{
+  "name": "Fixzit – Your problem, we fix it.",
+  "short_name": "Fixzit",
+  "description": "Turning strong ideas into working ventures with fixed-scope packages for technology, launch, and growth.",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#070b13",
+  "theme_color": "#070b13",
+  "icons": [
+    {
+      "src": "assets/images/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "assets/images/apple-touch-icon.png",
+      "sizes": "180x180",
+      "type": "image/png"
+    }
+  ]
+}
